@@ -43,14 +43,16 @@ export default function Contract() {
   const apr = Number(sale.interest_pct) > 0
     ? aprFromPayments(financed, installments.map((r) => r.amount), perYear)
     : Number(sale.interest_rate_apr || 0)
-  const dealerAddress = [company.address, [company.city, [company.state, company.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')].filter(Boolean).join(', ')
+  // Endereço da loja (Configurações); se estiver vazio, usa o endereço fixo da Car King
+  const dealerAddress = company.address
+    ? [company.address, [company.city, [company.state, company.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')].filter(Boolean).join(', ')
+    : '410 Norfolk St, Holliston, MA 01746'
   const buyerAddress = [c.address, c.address2, [c.city, [c.state, c.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')].filter(Boolean).join(', ')
   const contractNo = `${v.stock_number || 'CK'}-${String(sale.sale_date).replace(/-/g, '')}`
   const dealerName = company.legal_name || company.name
   const fee = Number(company.late_fee_pct ?? 5)
   const grace = Number(company.late_fee_grace_days ?? 15)
   const missing = [
-    !company.address && 'endereço da empresa',
     !c.address && 'endereço do cliente', !c.document_id && 'driver license do cliente', !v.odometer && 'milhas do carro',
   ].filter(Boolean)
 
