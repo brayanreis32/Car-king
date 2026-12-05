@@ -3,9 +3,11 @@
 // (APR, finance charge, amount financed, total of payments, total sale price),
 // tabela de parcelas e multa por atraso. À vista: "Vehicle Purchase Agreement
 // and Bill of Sale". Textos em inglês (documento legal nos EUA).
+import { useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { aprFromPayments, q, supabase, vehicleName } from '../lib.js'
-import { ErrorBox, Icon, Spinner, useLoad } from '../components/ui.jsx'
+import { ErrorBox, Icon, Spinner, useLoad, useToast } from '../components/ui.jsx'
+import { downloadBlob, elementToPdf, shareOrDownload } from '../components/pdf.js'
 import { Attachments } from '../components/attachments.jsx'
 import { useApp } from '../App.jsx'
 
@@ -26,6 +28,10 @@ export default function Contract() {
     return { sale, schedule }
   }, [saleId])
 
+  const sheet = useRef(null)
+  const [pdf, setPdf] = useState(null) // { blob, name }
+  const [making, setMaking] = useState(false)
+  const toast = useToast()
   if (loading && !data) return <Spinner />
   if (error) return <ErrorBox error={error} />
   const { sale, schedule } = data
@@ -65,7 +71,21 @@ export default function Contract() {
             <h1>Contrato de venda</h1>
             <div className="muted small">{parcelado ? 'Venda parcelada · Retail Installment Sale Contract' : 'Venda à vista · Vehicle Purchase Agreement'} · {c.full_name}</div>
           </div>
-          <button className="btn-primary" onClick={() => window.print()}>Imprimir / salvar PDF</button>
+          <div className="row">
+            <button onClick={() => window.print()} className="hide-mobile">Imprimir</button>
+            {pdf
+              ? <>
+                  <button className="btn-primary" onClick={() => shareOrDownload(pdf.blob, pdf.name)}>Enviar / salvar PDF</button>
+                  <button onClick={() => downloadBlob(pdf.blob, pdf.name)}>Baixar</button>
+                </>
+              : <button className="btn-primary" disabled={making} onClick={async () => {
+                  setMaking(true)
+                  try {
+                    const blob = await elementToPdf(sheet.current)
+                    setPdf({ blob, name: `Contrato ${[v.year, v.make, v.model].filter(Boolean).join(' ')} - ${c.full_name || ''}.pdf`.replace(/[\\/:*?"<>|]/g, '').trim() })
+                  } catch (e) { toast(`Não foi possível gerar o PDF: ${e.message}`, 'error') } finally { setMaking(false) }
+                }}>{making ? 'Gerando PDF…' : 'Gerar PDF'}</button>}
+          </div>
         </div>
         {missing.length > 0 && (
           <div className="alert-box warning small">
@@ -79,7 +99,7 @@ export default function Contract() {
         </div>
       </div>
 
-      <article className="contract">
+      <article className="contract" ref={sheet}>
         <header className="ct-head">
           <img src="./logo.jpg" alt="Car King Auto Sales" />
           <div className="ct-dealer">
