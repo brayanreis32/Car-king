@@ -116,6 +116,12 @@ export default function Contract() {
 
         {parcelado ? (
           <>
+            <section className="ct-down">
+              <div><b>Cash Price of Vehicle</b><strong>{usd(sale.final_price)}</strong></div>
+              <div className="hl"><b>Down Payment (paid)</b><strong>{usd(sale.down_payment)}</strong></div>
+              <div><b>Balance to Pay</b><strong>{usd(Number(sale.final_price) - Number(sale.down_payment))}</strong></div>
+            </section>
+
             <section className="ct-tila">
               <div><b>Annual Percentage Rate</b><small>The cost of your credit as a yearly rate.</small><strong>{apr.toFixed(2)}%</strong></div>
               <div><b>Finance Charge</b><small>The dollar amount the credit will cost you.</small><strong>{usd(financeCharge)}</strong></div>

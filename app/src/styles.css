@@ -370,6 +370,13 @@ tfoot td { font-weight: 600; border-bottom: 0; }
 .ct-row { display: flex; justify-content: space-between; font-size: 9.5pt; padding: 3px 0; border-bottom: 1px dotted #bbb; }
 .ct-row.total { font-weight: 700; border-bottom: 0; border-top: 1px solid #111; }
 .ct-blank { display: inline-block; border-bottom: 1px solid #333; height: 1em; }
+.ct-down { display: grid; grid-template-columns: repeat(3, 1fr); border: 2px solid #111; margin-bottom: 10px; break-inside: avoid; }
+.ct-down > div { padding: 8px 10px; border-right: 1px solid #111; display: flex; flex-direction: column; gap: 2px; }
+.ct-down > div:last-child { border-right: 0; }
+.ct-down b { font-size: 8.5pt; text-transform: uppercase; }
+.ct-down strong { font-size: 18pt; }
+.ct-down .hl { background: #f1f1f1; }
+.ct-down .hl strong { font-size: 22pt; }
 .ct-tila { display: grid; grid-template-columns: repeat(5, 1fr); border: 2px solid #111; margin-bottom: 10px; break-inside: avoid; }
 .ct-tila > div { padding: 8px; border-right: 1px solid #111; display: flex; flex-direction: column; gap: 3px; }
 .ct-tila > div:last-child { border-right: 0; }
