@@ -4,7 +4,7 @@
 // tabela de parcelas e multa por atraso. À vista: "Vehicle Purchase Agreement
 // and Bill of Sale". Textos em inglês (documento legal nos EUA).
 import { Link, useParams } from 'react-router-dom'
-import { q, supabase, vehicleName } from '../lib.js'
+import { aprFromPayments, q, supabase, vehicleName } from '../lib.js'
 import { ErrorBox, Icon, Spinner, useLoad } from '../components/ui.jsx'
 import { Attachments } from '../components/attachments.jsx'
 import { useApp } from '../App.jsx'
@@ -34,8 +34,15 @@ export default function Contract() {
   const parcelado = sale.installments > 1
   const installments = schedule.filter((r) => (r.installment_number || 0) > 0)
   const financed = Number(sale.financed_amount ?? (Number(sale.final_price) - Number(sale.down_payment)))
-  const totalPayments = Number(sale.total_with_interest ?? financed)
-  const financeCharge = Math.max(0, totalPayments - financed)
+  // Total das parcelas (sem a entrada, que já foi paga): soma da tabela de parcelas
+  const totalPayments = Math.round((installments.length
+    ? installments.reduce((t, r) => t + Number(r.amount), 0)
+    : Number(sale.total_with_interest ?? financed + Number(sale.down_payment)) - Number(sale.down_payment)) * 100) / 100
+  const financeCharge = Math.max(0, Math.round((totalPayments - financed) * 100) / 100)
+  const perYear = sale.installment_frequency === 'weekly' ? 52 : sale.installment_frequency === 'biweekly' ? 26 : 12
+  const apr = Number(sale.interest_pct) > 0
+    ? aprFromPayments(financed, installments.map((r) => r.amount), perYear)
+    : Number(sale.interest_rate_apr || 0)
   const dealerAddress = [company.address, [company.city, [company.state, company.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')].filter(Boolean).join(', ')
   const buyerAddress = [c.address, c.address2, [c.city, [c.state, c.zip].filter(Boolean).join(' ')].filter(Boolean).join(', ')].filter(Boolean).join(', ')
   const contractNo = `${v.stock_number || 'CK'}-${String(sale.sale_date).replace(/-/g, '')}`
@@ -43,7 +50,7 @@ export default function Contract() {
   const fee = Number(company.late_fee_pct ?? 5)
   const grace = Number(company.late_fee_grace_days ?? 15)
   const missing = [
-    !company.address && 'endereço da empresa', !company.dealer_license && 'número da licença de dealer',
+    !company.address && 'endereço da empresa',
     !c.address && 'endereço do cliente', !c.document_id && 'driver license do cliente', !v.odometer && 'milhas do carro',
   ].filter(Boolean)
 
@@ -77,7 +84,9 @@ export default function Contract() {
             <b>{dealerName}</b>
             {dealerAddress && <div>{dealerAddress}</div>}
             <div>{[company.phone, company.email].filter(Boolean).join(' · ')}</div>
-            <div>Dealer License #: {blank(company.dealer_license, 120)}{company.finance_license ? ` · Sales Finance License #: ${company.finance_license}` : ''}</div>
+            {(company.dealer_license || company.finance_license) && (
+              <div>{[company.dealer_license && `Dealer License #: ${company.dealer_license}`, company.finance_license && `Sales Finance License #: ${company.finance_license}`].filter(Boolean).join(' · ')}</div>
+            )}
           </div>
         </header>
 
@@ -108,7 +117,7 @@ export default function Contract() {
         {parcelado ? (
           <>
             <section className="ct-tila">
-              <div><b>Annual Percentage Rate</b><small>The cost of your credit as a yearly rate.</small><strong>{Number(sale.interest_rate_apr || 0).toFixed(2)}%</strong></div>
+              <div><b>Annual Percentage Rate</b><small>The cost of your credit as a yearly rate.</small><strong>{apr.toFixed(2)}%</strong></div>
               <div><b>Finance Charge</b><small>The dollar amount the credit will cost you.</small><strong>{usd(financeCharge)}</strong></div>
               <div><b>Amount Financed</b><small>The amount of credit provided to you or on your behalf.</small><strong>{usd(financed)}</strong></div>
               <div><b>Total of Payments</b><small>The amount you will have paid after all payments as scheduled.</small><strong>{usd(totalPayments)}</strong></div>

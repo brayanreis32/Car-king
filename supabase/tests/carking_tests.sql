@@ -606,6 +606,34 @@ select 'sale', s.id, s.vehicle_id, 'document', 'documents', 'x/sale/' || s.id ||
 select pg_temp.eq('anexar contrato marca como assinado',
   (select contract_signed_at is not null from sales where vehicle_id = (select id from vehicles where stock_number = 'CK-CT1')), true);
 
+-- Juros manual (%) sobre o financiado; alterar juros depois da entrada paga
+select register_direct_purchase('1HGCV1F30LA000302', 'Kia', 'Sorento', 2016, 'clean', 3000, p_expected_sale_price => 6500, p_stock_number => 'CK-JR1') \g /dev/null
+update vehicles set status = 'ready_for_sale' where stock_number = 'CK-JR1';
+select register_sale((select id from vehicles where stock_number = 'CK-JR1'), (select id from customers where full_name = 'Contrato Teste'), 6500,
+  p_down_payment => 5000, p_down_payment_account_id => (select id from financial_accounts limit 1), p_installments => 7,
+  p_installment_frequency => 'weekly', p_payment_method => 'cash') \g /dev/null
+select pg_temp.eq('sem juros: 7 parcelas somam o financiado',
+  (select sum(amount) from accounts_receivable ar join sales s on s.id = ar.sale_id join vehicles v on v.id = s.vehicle_id
+    where v.stock_number = 'CK-JR1' and ar.installment_number >= 1), 1500.00::numeric);
+select public.set_sale_interest((select s.id from sales s join vehicles v on v.id = s.vehicle_id where v.stock_number = 'CK-JR1'), 10) \g /dev/null
+select pg_temp.eq('10% de juros: parcelas somam 1650',
+  (select sum(amount) from accounts_receivable ar join sales s on s.id = ar.sale_id join vehicles v on v.id = s.vehicle_id
+    where v.stock_number = 'CK-JR1' and ar.installment_number >= 1), 1650.00::numeric);
+select pg_temp.eq('venda guarda parcela e total com juros',
+  (select (installment_amount, total_with_interest, interest_pct)::text from sales s join vehicles v on v.id = s.vehicle_id where v.stock_number = 'CK-JR1'),
+  '(235.71,6650.00,10.0000)');
+select pg_temp.eq('entrada continua intacta',
+  (select amount from accounts_receivable ar join sales s on s.id = ar.sale_id join vehicles v on v.id = s.vehicle_id
+    where v.stock_number = 'CK-JR1' and ar.installment_number = 0), 5000.00::numeric);
+select pg_temp.must_fail('alterar condições direto continua bloqueado',
+  $q$update sales set interest_pct = 20 where vehicle_id = (select id from vehicles where stock_number = 'CK-JR1')$q$);
+insert into financial_transactions (account_id, direction, amount, transaction_date, description, receivable_id, status)
+select (select id from financial_accounts limit 1), 'in', 100, current_date, 'parcela 1', ar.id, 'confirmed'
+from accounts_receivable ar join sales s on s.id = ar.sale_id join vehicles v on v.id = s.vehicle_id
+where v.stock_number = 'CK-JR1' and ar.installment_number = 1;
+select pg_temp.must_fail('com parcela paga não muda mais os juros',
+  $q$select public.set_sale_interest((select s.id from sales s join vehicles v on v.id = s.vehicle_id where v.stock_number = 'CK-JR1'), 5)$q$);
+
 -- ---------------------------------------------------------------------------
 -- Instagram: a chave nunca é exposta
 -- ---------------------------------------------------------------------------

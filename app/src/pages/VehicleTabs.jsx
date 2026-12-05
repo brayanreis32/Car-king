@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { date, label, money, options, PART_STATUS_TONE, q, rpc, supabase, toNum, today, vehicleName } from '../lib.js'
+import { date, flatApr, flatPlan, label, money, options, PART_STATUS_TONE, q, rpc, supabase, toNum, today, vehicleName } from '../lib.js'
 import { Badge, Empty, ErrorBox, Field, Icon, Kpi, Modal, MoneyInput, Select, Spinner, useAction, useLoad } from '../components/ui.jsx'
 import { useApp } from '../App.jsx'
 import { DeliveryPost } from '../components/instagramPost.jsx'
@@ -627,9 +627,10 @@ export function Sale({ vehicle, pa, onChange }) {
           <div className="lines">
             <div><span className="muted">Cliente</span><span><Link to={`/clientes/${sale.customer_id}`}>{sale.customers?.full_name}</Link> {sale.customers?.phone && `· ${sale.customers.phone}`}</span></div>
             <div><span className="muted">Pagamento</span><span>{parcelado
-              ? `Entrada ${money(sale.down_payment)} + ${sale.installments} parcelas ${FREQ[sale.installment_frequency]} de ${money(sale.installment_amount, true)}${Number(sale.interest_rate_apr) > 0 ? ` (juros ${Number(sale.interest_rate_apr)}% a.a.)` : ' (sem juros)'}`
+              ? `Entrada ${money(sale.down_payment)} + ${sale.installments} parcelas ${FREQ[sale.installment_frequency]} de ${money(sale.installment_amount, true)}${Number(sale.interest_pct) > 0 ? ` (juros ${Number(sale.interest_pct)}%)` : Number(sale.interest_rate_apr) > 0 ? ` (juros ${Number(sale.interest_rate_apr)}% a.a.)` : ' (sem juros)'}`
               : `${label('payment_method', sale.payment_method)} · recebido na hora ${money(sale.down_payment)}`}</span></div>
             {parcelado && Number(sale.total_with_interest) !== Number(sale.final_price) && <div><span className="muted">Total a receber com juros</span><span>{money(sale.total_with_interest, true)}</span></div>}
+            {parcelado && <div><span className="muted">Juros</span><span><InterestButton sale={sale} schedule={schedule} onDone={reload} /></span></div>}
             {sale.notes && <div><span className="muted">Obs.</span><span>{sale.notes}</span></div>}
           </div>
         </div>
@@ -725,6 +726,43 @@ async function ensureCustomer(f) {
   return c.id
 }
 
+// Alterar os juros (%) de uma venda parcelada — só enquanto nenhuma parcela foi paga
+function InterestButton({ sale, schedule, onDone }) {
+  const { can } = useApp()
+  const [open, setOpen] = useState(false)
+  const [pct, setPct] = useState(String(Number(sale.interest_pct) || ''))
+  const [run, busy] = useAction()
+  const current = Number(sale.interest_pct) > 0 ? `${Number(sale.interest_pct)}% sobre o financiado` : Number(sale.interest_rate_apr) > 0 ? `${Number(sale.interest_rate_apr)}% ao ano` : 'Sem juros'
+  const paid = schedule.some((r) => Number(r.installment_number) >= 1 && Number(r.received_amount) > 0)
+  const financed = Number(sale.financed_amount) || 0
+  const plan = flatPlan(financed, sale.installments, toNum(pct) || 0)
+  const save = async () => {
+    await run(() => rpc('set_sale_interest', { p_sale_id: sale.id, p_pct: toNum(pct) || 0 }), 'Juros atualizados')
+    setOpen(false); onDone()
+  }
+  return (
+    <>
+      {current}
+      {!paid && can('sales', 'edit') && <button className="btn-sm" style={{ marginLeft: 8 }} onClick={() => setOpen(true)}>Alterar juros</button>}
+      {open && (
+        <Modal title="Alterar juros" onClose={() => setOpen(false)}
+          footer={<><button onClick={() => setOpen(false)}>Cancelar</button><button className="btn-primary" onClick={save} disabled={busy}>Salvar e recalcular parcelas</button></>}>
+          <div className="stack">
+            <Field label="Juros (%) sobre o valor financiado">
+              <input type="number" inputMode="decimal" min="0" max="200" step="0.5" value={pct} onChange={(e) => setPct(e.target.value)} placeholder="0 = sem juros" autoFocus />
+            </Field>
+            <div className="alert-box info small">
+              Financiado {money(financed, true)} + {money(plan.total - financed, true)} de juros = <b>{money(plan.total, true)}</b><br />
+              <b>{sale.installments} parcelas de {money(plan.pmt, true)}</b> · a entrada de {money(sale.down_payment, true)} não muda.
+            </div>
+            {(toNum(pct) || 0) > 0 && (() => { const a = flatApr(financed, sale.installments, toNum(pct) || 0, sale.installment_frequency); return <div className={`small ${a > 21 ? 'neg' : 'muted'}`} style={{ marginTop: 4 }}>Equivale a <b>{a.toFixed(1)}% ao ano</b> (APR) — é o número que sai no contrato.{a > 21 ? ' Atenção: a lei de Massachusetts limita os juros de venda parcelada de carro; acima de ~21% ao ano pode ser ilegal. Confirme com o advogado.' : ''}</div> })()}
+          </div>
+        </Modal>
+      )}
+    </>
+  )
+}
+
 function SaleModal({ vehicle, pa, accounts, customers, onClose, onDone }) {
   const [f, setF] = useState({
     customer_id: '', new_name: '', new_phone: '', new_email: '', final_price: vehicle.listed_price ?? pa?.expected_sale_price ?? '',
@@ -740,8 +778,9 @@ function SaleModal({ vehicle, pa, accounts, customers, onClose, onDone }) {
   const down = toNum(f.down_payment) ?? 0
   const financed = price ? price - down : 0
   const perYear = f.frequency === 'weekly' ? 52 : f.frequency === 'biweekly' ? 26 : 12
-  const rate = (toNum(f.apr) || 0) / 100 / perYear
-  const pmt = n >= 2 && financed > 0 ? Math.round((rate ? financed * rate / (1 - (1 + rate) ** -n) : financed / n) * 100) / 100 : null
+  const pct = toNum(f.apr) || 0
+  const plan = n >= 2 && financed > 0 ? flatPlan(financed, n, pct) : null
+  const pmt = plan?.pmt || null
   const planOk = !parcelado || (pmt && n >= 2 && n <= 120 && down < price)
   const save = async () => {
     await run(async () => {
@@ -756,7 +795,7 @@ function SaleModal({ vehicle, pa, accounts, customers, onClose, onDone }) {
         p_payment_method: f.payment_method, p_down_payment: down,
         p_down_payment_account_id: down ? accountId : null, p_notes: f.notes || null,
         p_installments: parcelado ? n : 1, p_installment_frequency: f.frequency,
-        p_first_due_date: parcelado && f.first_due_date ? f.first_due_date : null, p_interest_rate_apr: parcelado ? (toNum(f.apr) || 0) : 0,
+        p_first_due_date: parcelado && f.first_due_date ? f.first_due_date : null, p_interest_pct: parcelado ? pct : 0,
       })
     }, 'Venda registrada')
     onDone()
@@ -787,7 +826,7 @@ function SaleModal({ vehicle, pa, accounts, customers, onClose, onDone }) {
             <Field label="Número de parcelas"><input type="number" inputMode="numeric" min="2" max="120" value={f.installments} onChange={(e) => set('installments')(e.target.value)} /></Field>
             <Field label="Frequência"><Select value={f.frequency} onChange={set('frequency')} options={[['monthly', 'Mensal'], ['biweekly', 'Quinzenal'], ['weekly', 'Semanal']]} /></Field>
             <Field label="1ª parcela vence em"><input type="date" value={f.first_due_date} onChange={(e) => set('first_due_date')(e.target.value)} placeholder="automático" /></Field>
-            <Field label="Juros ao ano (%)"><input type="number" inputMode="decimal" min="0" step="0.1" value={f.apr} onChange={(e) => set('apr')(e.target.value)} placeholder="0 = sem juros" /></Field>
+            <Field label="Juros (%) sobre o financiado"><input type="number" inputMode="decimal" min="0" max="200" step="0.5" value={f.apr} onChange={(e) => set('apr')(e.target.value)} placeholder="0 = sem juros" /></Field>
           </>}
           {toNum(f.down_payment) > 0 && (accounts.length
             ? <Field label="Recebido na conta"><Select value={f.account_id} onChange={set('account_id')} options={accounts.map((a) => [a.id, a.name])} /></Field>
@@ -798,9 +837,10 @@ function SaleModal({ vehicle, pa, accounts, customers, onClose, onDone }) {
           <div className="alert-box info">
             <b>{n} parcelas {f.frequency === 'weekly' ? 'semanais' : f.frequency === 'biweekly' ? 'quinzenais' : 'mensais'} de {money(pmt, true)}</b>
             <div className="small" style={{ marginTop: 4 }}>
-              Valor financiado {money(financed, true)}{rate ? ` · total com juros ${money(pmt * n + down, true)} (juros ${money(pmt * n - financed, true)})` : ' · sem juros'}
+              Valor financiado {money(financed, true)}{pct ? ` · ${pct}% de juros = ${money(plan.total - financed, true)} · cliente paga ${money(plan.total, true)} nas parcelas (total do carro ${money(plan.total + down, true)})` : ' · sem juros'}
               {!f.first_due_date && ` · 1ª parcela ${f.frequency === 'monthly' ? '1 mês' : f.frequency === 'biweekly' ? '15 dias' : '1 semana'} após a venda`}
             </div>
+            {(pct) > 0 && (() => { const a = flatApr(financed, n, pct, f.frequency); return <div className={`small ${a > 21 ? 'neg' : 'muted'}`} style={{ marginTop: 4 }}>Equivale a <b>{a.toFixed(1)}% ao ano</b> (APR) — é o número que sai no contrato.{a > 21 ? ' Atenção: a lei de Massachusetts limita os juros de venda parcelada de carro; acima de ~21% ao ano pode ser ilegal. Confirme com o advogado.' : ''}</div> })()}
           </div>
         ) : <div className="alert-box warning">Informe valor, entrada menor que o valor e de 2 a 120 parcelas.</div>)}
         {profit !== null && (

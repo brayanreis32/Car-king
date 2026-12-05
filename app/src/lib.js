@@ -157,3 +157,26 @@ export function reminderMessage(template, { customer, vehicle, receivable, compa
   }
   return (template || DEFAULT_REMINDER).replace(/\{(\w+)\}/g, (m, k) => (k in vals ? vals[k] : m)).replace(/\s{2,}/g, ' ').trim()
 }
+
+// Juros manual (%) aplicado uma vez sobre o valor financiado → parcela igual
+export function flatPlan(financed, n, pct) {
+  const total = Math.round(financed * (1 + (Number(pct) || 0) / 100) * 100) / 100
+  const pmt = Math.round((total / n) * 100) / 100
+  return { total, pmt }
+}
+// Taxa anual equivalente (APR) a partir das parcelas — usada no contrato (lei dos EUA)
+export function aprFromPayments(financed, payments, perYear) {
+  const sum = payments.reduce((t, p) => t + Number(p), 0)
+  if (!financed || !payments.length || sum <= financed + 0.05) return 0
+  const pv = (r) => payments.reduce((t, p, i) => t + Number(p) / (1 + r) ** (i + 1), 0)
+  let lo = 0, hi = 1
+  while (pv(hi) > financed && hi < 1e6) hi *= 2
+  for (let i = 0; i < 200; i++) { const m = (lo + hi) / 2; if (pv(m) > financed) lo = m; else hi = m }
+  return ((lo + hi) / 2) * perYear * 100
+}
+// Taxa anual (APR) de um juros manual (%) — parcelas iguais, a última ajusta os centavos
+export function flatApr(financed, n, pct, frequency) {
+  const { total, pmt } = flatPlan(financed, n, pct)
+  const pays = Array.from({ length: n }, (_, i) => (i === n - 1 ? Math.round((total - pmt * (n - 1)) * 100) / 100 : pmt))
+  return aprFromPayments(financed, pays, frequency === 'weekly' ? 52 : frequency === 'biweekly' ? 26 : 12)
+}
